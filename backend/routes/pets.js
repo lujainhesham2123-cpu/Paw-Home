@@ -3,10 +3,32 @@ const Pet = require('../models/Pet');
 
 const router = express.Router();
 
-// GET /api/pets — Browse all available pets
+// GET /api/pets — Browse all available pets with optional search & filters
 router.get('/', async (req, res) => {
   try {
-    const pets = await Pet.find({ status: 'available' }).sort({ createdAt: -1 });
+    const { name, type, maxAge, gender, city } = req.query;
+    const filter = { status: 'available' };
+
+    if (name && name.trim()) {
+      filter.name = { $regex: name.trim(), $options: 'i' };
+    }
+    if (type && type.trim()) {
+      filter.type = type.trim();
+    }
+    if (maxAge !== undefined && maxAge !== '') {
+      const parsedAge = Number(maxAge);
+      if (!Number.isNaN(parsedAge) && parsedAge >= 0) {
+        filter.age = { $lte: parsedAge };
+      }
+    }
+    if (gender && gender.trim()) {
+      filter.gender = gender.trim();
+    }
+    if (city && city.trim()) {
+      filter.city = { $regex: city.trim(), $options: 'i' };
+    }
+
+    const pets = await Pet.find(filter).sort({ createdAt: -1 });
     res.status(200).json(pets);
   } catch (err) {
     res.status(500).json({ message: 'Server error fetching pets', error: err.message });
