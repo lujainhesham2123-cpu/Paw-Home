@@ -101,17 +101,18 @@ const adoptionRequestSchema = new mongoose.Schema({
 
 ## 6. Run it locally
 
-> Leave this section as it is until Submission 2 (Thursday 10 December 2026,
-> 23:59). Then fill it in: we follow these steps to run your project.
+### Prerequisites
+- Node.js (v18 or newer) and npm
+- A MongoDB Atlas connection string (or local MongoDB instance)
 
 ### Back end
 
 ```bash
 cd backend
 npm install
-# create backend/.env from backend/.env.example (see the table below)
+cp .env.example .env
+# Edit backend/.env and fill in the variables listed below
 npm start
-```
 
 The API runs on http://localhost:3000.
 
