@@ -14,6 +14,14 @@ export default function App() {
   const [currentUserId, setCurrentUserId] = useState("");
   const [activeTab, setActiveTab] = useState("browse");
 
+  const [filters, setFilters] = useState({
+    name: "",
+    type: "",
+    maxAge: "",
+    gender: "",
+    city: "",
+  });
+
   const [petForm, setPetForm] = useState({
     name: "",
     type: "cat",
@@ -40,14 +48,25 @@ export default function App() {
   const [availablePets, setAvailablePets] = useState([]);
   const [myPets, setMyPets] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
+  const [incomingRequests, setIncomingRequests] = useState([]);
   const [requestMessages, setRequestMessages] = useState({});
 
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
-  const fetchAvailablePets = async () => {
+  const fetchAvailablePets = async (activeFilters = filters) => {
     try {
-      const res = await fetch(`${API_BASE}/pets`);
+      const params = new URLSearchParams();
+      if (activeFilters.name.trim()) params.set("name", activeFilters.name.trim());
+      if (activeFilters.type) params.set("type", activeFilters.type);
+      if (activeFilters.maxAge !== "") params.set("maxAge", String(activeFilters.maxAge));
+      if (activeFilters.gender) params.set("gender", activeFilters.gender);
+      if (activeFilters.city.trim()) params.set("city", activeFilters.city.trim());
+
+      const queryString = params.toString();
+      const url = queryString ? `${API_BASE}/pets?${queryString}` : `${API_BASE}/pets`;
+
+      const res = await fetch(url);
       const data = await res.json();
       if (res.ok) setAvailablePets(data);
     } catch {
@@ -59,28 +78,42 @@ export default function App() {
     if (!userId.trim()) {
       setMyPets([]);
       setMyRequests([]);
+      setIncomingRequests([]);
       return;
     }
 
+    const encodedId = encodeURIComponent(userId.trim());
     try {
-      const [petsRes, reqsRes] = await Promise.all([
-        fetch(`${API_BASE}/pets/mine?owner=${encodeURIComponent(userId.trim())}`),
-        fetch(`${API_BASE}/requests/mine?adopterId=${encodeURIComponent(userId.trim())}`),
+      const [petsRes, reqsRes, incomingRes] = await Promise.all([
+        fetch(`${API_BASE}/pets/mine?owner=${encodedId}`),
+        fetch(`${API_BASE}/requests/mine?adopterId=${encodedId}`),
+        fetch(`${API_BASE}/requests/incoming?ownerId=${encodedId}`),
       ]);
       if (petsRes.ok) setMyPets(await petsRes.json());
       if (reqsRes.ok) setMyRequests(await reqsRes.json());
+      if (incomingRes.ok) setIncomingRequests(await incomingRes.json());
     } catch {
       setError("Could not reach backend server on port 3000.");
     }
   };
 
   useEffect(() => {
-    fetchAvailablePets();
-  }, []);
+    fetchAvailablePets(filters);
+  }, [filters]);
 
   useEffect(() => {
     fetchUserData(currentUserId);
   }, [currentUserId]);
+
+  const handleResetFilters = () => {
+    setFilters({
+      name: "",
+      type: "",
+      maxAge: "",
+      gender: "",
+      city: "",
+    });
+  };
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -166,7 +199,7 @@ export default function App() {
           description: "",
           photoUrl: "",
         });
-        await fetchAvailablePets();
+        await fetchAvailablePets(filters);
         await fetchUserData(currentUserId);
         setActiveTab("browse");
       }
@@ -218,7 +251,7 @@ export default function App() {
       } else {
         setFeedback(`${data.name} has been updated!`);
         setEditingPetId(null);
-        await fetchAvailablePets();
+        await fetchAvailablePets(filters);
         await fetchUserData(currentUserId);
       }
     } catch {
@@ -313,6 +346,44 @@ export default function App() {
     }
   };
 
+  const handleRequestStatusChange = async (requestId, status) => {
+    setFeedback("");
+    setError("");
+
+    if (!currentUserId.trim()) {
+      setError("Please log in or enter your User ID first.");
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/requests/${requestId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ownerId: currentUserId.trim(),
+          status,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.message || `Failed to mark request as ${status}.`);
+      } else {
+        setFeedback(
+          status === "accepted"
+            ? "Request accepted! The pet is now marked as adopted and other pending requests were rejected."
+            : "Request rejected."
+        );
+        await Promise.all([
+          fetchAvailablePets(filters),
+          fetchUserData(currentUserId),
+        ]);
+      }
+    } catch {
+      setError("Could not reach backend server on port 3000.");
+    }
+  };
+
   return (
     <div style={{ maxWidth: 840, margin: "2rem auto", padding: "0 1rem", fontFamily: "sans-serif" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem" }}>
@@ -386,11 +457,14 @@ export default function App() {
         </label>
       </div>
 
-      <nav style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
+      <nav style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "1rem" }}>
         <button type="button" onClick={() => setActiveTab("browse")}>Browse Pets</button>
         <button type="button" onClick={() => setActiveTab("post")}>Post a Pet</button>
         <button type="button" onClick={() => setActiveTab("myPets")}>My Pets</button>
         <button type="button" onClick={() => setActiveTab("myRequests")}>My Requests</button>
+        <button type="button" onClick={() => setActiveTab("incomingRequests")}>
+          Incoming Requests ({incomingRequests.filter((r) => r.status === "pending").length})
+        </button>
       </nav>
 
       {feedback && <p style={{ color: "green" }}>{feedback}</p>}
@@ -401,8 +475,64 @@ export default function App() {
       {activeTab === "browse" && (
         <div>
           <h2>Available Pets for Adoption</h2>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+              gap: "0.5rem",
+              padding: "0.75rem",
+              background: "#fafafa",
+              border: "1px solid #ddd",
+              borderRadius: 6,
+              marginBottom: "1rem",
+            }}
+          >
+            <input
+              type="text"
+              placeholder="Search by name..."
+              value={filters.name}
+              onChange={(e) => setFilters((prev) => ({ ...prev, name: e.target.value }))}
+            />
+            <select
+              value={filters.type}
+              onChange={(e) => setFilters((prev) => ({ ...prev, type: e.target.value }))}
+            >
+              <option value="">All Types</option>
+              <option value="cat">Cat</option>
+              <option value="dog">Dog</option>
+              <option value="bird">Bird</option>
+              <option value="rabbit">Rabbit</option>
+              <option value="other">Other</option>
+            </select>
+            <input
+              type="number"
+              min="0"
+              placeholder="Max age (months)"
+              value={filters.maxAge}
+              onChange={(e) => setFilters((prev) => ({ ...prev, maxAge: e.target.value }))}
+            />
+            <select
+              value={filters.gender}
+              onChange={(e) => setFilters((prev) => ({ ...prev, gender: e.target.value }))}
+            >
+              <option value="">All Genders</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Filter by city..."
+              value={filters.city}
+              onChange={(e) => setFilters((prev) => ({ ...prev, city: e.target.value }))}
+            />
+            <button type="button" onClick={handleResetFilters}>
+              Reset Filters
+            </button>
+          </div>
+
           {availablePets.length === 0 ? (
-            <p>No available pets posted yet.</p>
+            <p>No matching available pets found.</p>
           ) : (
             <div style={{ display: "grid", gap: "1rem" }}>
               {availablePets.map((pet) => {
@@ -655,6 +785,78 @@ export default function App() {
                   )}
                 </li>
               ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {activeTab === "incomingRequests" && (
+        <div>
+          <h2>Incoming Requests</h2>
+          {!currentUserId.trim() ? (
+            <p>Log in or enter your User ID above to review incoming requests for your pets.</p>
+          ) : incomingRequests.length === 0 ? (
+            <p>No incoming adoption requests yet.</p>
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "0.75rem" }}>
+              {incomingRequests.map((reqItem) => {
+                const petLabel =
+                  reqItem.pet && typeof reqItem.pet === "object"
+                    ? `${reqItem.pet.name} (${reqItem.pet.type}) — Pet Status: ${reqItem.pet.status}`
+                    : reqItem.pet;
+                const adopterLabel =
+                  reqItem.adopter && typeof reqItem.adopter === "object"
+                    ? `${reqItem.adopter.name} (${reqItem.adopter.email})`
+                    : reqItem.adopter;
+
+                return (
+                  <li
+                    key={reqItem._id}
+                    style={{
+                      border: "1px solid #ccc",
+                      borderRadius: 6,
+                      padding: "0.75rem 1rem",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "1rem",
+                    }}
+                  >
+                    <div>
+                      <div>
+                        <strong>Pet:</strong> {petLabel}
+                      </div>
+                      <div>
+                        <strong>Adopter:</strong> {adopterLabel}
+                      </div>
+                      <div>
+                        <strong>Status:</strong> {reqItem.status}
+                      </div>
+                      {reqItem.message && (
+                        <div>
+                          <strong>Message:</strong> {reqItem.message}
+                        </div>
+                      )}
+                    </div>
+                    {reqItem.status === "pending" && (
+                      <div style={{ display: "flex", gap: "0.5rem" }}>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestStatusChange(reqItem._id, "accepted")}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestStatusChange(reqItem._id, "rejected")}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
